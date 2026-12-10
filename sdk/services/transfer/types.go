@@ -30,6 +30,11 @@ type UploadRequest struct {
 	Verbose  bool
 	// Optional bucket override (default = "datalake" for compatibility).
 	Bucket string
+	// Add uploads into the existing folder of the entity (spec.path ending with "/"), also when READY,
+	// keeping the files already there. Requires ID.
+	Add bool
+	// Overwrite, with Add, replaces files that already exist in the folder instead of failing.
+	Overwrite bool
 }
 
 type UploadResult struct {

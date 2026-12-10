@@ -147,26 +147,9 @@ func UploadS3Dir(client *config.S3Client, ctx context.Context, parsedPath *Parse
 	prefix := parsedPath.Path
 
 	// Enumerate local files (to print [i/N] and calculate totals).
-	var localFiles []string
-	var totalBytes int64
-	err := filepath.Walk(localPath, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return fmt.Errorf("walk error: %w", walkErr)
-		}
-		if info.IsDir() {
-			return nil
-		}
-		// Skip symlinks: opening a symlink to a directory produces a non-seekable
-		// stream that the S3 SDK cannot rewind for retries.
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil
-		}
-		localFiles = append(localFiles, path)
-		totalBytes += info.Size()
-		return nil
-	})
+	localFiles, totalBytes, err := listLocalFiles(localPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to enumerate local directory: %w", err)
+		return nil, nil, err
 	}
 
 	total := len(localFiles)
@@ -300,6 +283,53 @@ func UploadS3Dir(client *config.S3Client, ctx context.Context, parsedPath *Parse
 }
 
 /* ------------ Upload Helper Functions ------------ */
+
+// listLocalFiles enumerates the files of a local directory to upload, with their total size.
+func listLocalFiles(localPath string) ([]string, int64, error) {
+	var localFiles []string
+	var totalBytes int64
+	err := filepath.Walk(localPath, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return fmt.Errorf("walk error: %w", walkErr)
+		}
+		if info.IsDir() {
+			return nil
+		}
+		// Skip symlinks: opening a symlink to a directory produces a non-seekable
+		// stream that the S3 SDK cannot rewind for retries.
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil
+		}
+		localFiles = append(localFiles, path)
+		totalBytes += info.Size()
+		return nil
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to enumerate local directory: %w", err)
+	}
+	return localFiles, totalBytes, nil
+}
+
+// localUploadKeys returns the S3 keys an upload of input into the folder prefix writes, the same
+// ones UploadS3Dir and Upload use.
+func localUploadKeys(input string, st os.FileInfo, prefix string) ([]string, error) {
+	if !st.IsDir() {
+		return []string{prefix + st.Name()}, nil
+	}
+	localFiles, _, err := listLocalFiles(input)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(localFiles))
+	for _, path := range localFiles {
+		relPath, err := filepath.Rel(input, path)
+		if err != nil {
+			return nil, fmt.Errorf("relative path error: %w", err)
+		}
+		keys = append(keys, filepath.ToSlash(filepath.Join(prefix, relPath)))
+	}
+	return keys, nil
+}
 
 // normalizeUploadResult normalizes S3 upload response to a map
 func normalizeUploadResult(output interface{}) map[string]interface{} {
