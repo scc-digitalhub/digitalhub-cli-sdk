@@ -23,8 +23,11 @@ go get github.com/scc-digitalhub/digitalhub-cli-sdk
 | `sdk/services/entity` | `EntityService`, `VersionableEntityService` | Create, get, update (PUT), patch (merge), delete, search; versions by name |
 | `sdk/services/lifecycle` | `LifecycleManager` | `Perform(id, action)`: `POST {base}/{id}/{action}` |
 | `sdk/services/files` | — | S3 with credentials and HTTP(S) downloads: list, upload, download, with `FileInfo` as Core's |
+| `sdk/services/logs` | `LogService` | The logs of an entity (runs): `GET {base}/{id}/logs`, content decoded |
+| `sdk/services/resourcemetrics` | `ResourceMetricsService` | Resources used by the instance, a project or a run |
+| `sdk/services/extensions` | `ExtensionManager` | The extensions of an entity: list, store, create; by id with `entity.Service` on `/-/{project}/extensions` |
 
-More services (relationships, metrics, logs, …) will follow the same pattern.
+More services (relationships, …) will follow the same pattern.
 
 ---
 
@@ -99,6 +102,20 @@ paths, err := fs.Download(ctx, "s3://datalake/my-project/artifact/my-data/", "./
 
 Without `Options.Overwrite`, a transfer that would replace existing files fails with a `*files.ExistsError` before writing anything.
 
+### Logs, metrics, extensions
+
+```go
+entries, err := logs.New(c, core.ContextPath("my-project", "runs")).List(ctx, runID)
+fmt.Print(string(entries[0].Content)) // decoded from Core's base64
+
+m, err := resourcemetrics.New(c, core.ContextPath("my-project", "runs")).Get(ctx, runID)
+all, err := resourcemetrics.New(c, "").Get(ctx, "") // the whole instance
+
+exts := extensions.New(c, core.ContextPath("my-project", "artifacts"))
+ext, err := exts.Create(ctx, artifactID, extensions.Extension{Base: models.Base{Name: "notes", Kind: "note"}})
+byID := entity.New[extensions.Extension](c, core.ContextPath("my-project", "extensions"))
+```
+
 ### Errors
 
 ```go
@@ -111,7 +128,7 @@ if errors.As(err, &e) { fmt.Println(e.Status, e.Message, e.ErrorCode) }
 
 ## ⚠️ Deprecated v0.2 services
 
-`sdk/config`, `sdk/services/crud`, `sdk/services/run` and `sdk/services/transfer` are deprecated and will be removed in v0.4.0. The rest of this section documents them.
+`sdk/config`, `sdk/services/crud`, `sdk/services/run` and `sdk/services/transfer` are deprecated and will be removed. The rest of this section documents them.
 
 ### 🔧 Configuration
 
@@ -675,6 +692,9 @@ sdk/
     entity/        EntityService, VersionableEntityService
     lifecycle/     LifecycleManager
     files/         S3 with credentials, HTTP(S) downloads
+    logs/          logs of runs
+    resourcemetrics/ resources used
+    extensions/    extensions of entities
     crud/          deprecated
     run/           deprecated
     transfer/      deprecated
