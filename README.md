@@ -1,23 +1,8 @@
 # digitalhub-cli-sdk
 
-A Go SDK for interacting programmatically with **DigitalHub Core API**.
+A Go SDK for the **DigitalHub Core API**.
 
-It provides programmatic access to the same capabilities offered by the DigitalHub CLI (`dhcli`), but is completely standalone and can be imported into any Go application or microservice.
-
----
-
-## ✨ Highlights
-
-- Official Core API v1 support
-- CRUD operations on all core resources (projects, artifacts, functions, runs, tasks, etc.)
-- Function execution (`RunService`)
-- Stop / Resume for runnable resources
-- Logs and Metrics retrieval (same semantics as `dhcli`)
-- S3-compatible transfer (Upload/Download via MinIO / AWS S3)
-- Task auto-creation for Run (e.g. `python+job` → `python+job:run`)
-- Backwards compatible with `dhcli` logic
-- No CLI dependency
-- Usable standalone inside external Go applications
+The SDK maps Core's services one to one. It knows no entity: an entity (artifact, run, project, or one added later) is a DTO the client composes from the SDK's models, served by SDK services built on the paths Core exposes for it. The knowledge of how entities are composed stays in Core and in the client (e.g. `dhcli`).
 
 ---
 
@@ -29,7 +14,106 @@ go get github.com/scc-digitalhub/digitalhub-cli-sdk
 
 ---
 
-## 🔧 Configuration
+## 🧱 Packages
+
+| Package | Core counterpart | What it does |
+| --- | --- | --- |
+| `sdk/core` | HTTP API | Client, configuration, `*core.Error` (Core's `ErrorResponse`), `Page`/`Pageable`, path conventions |
+| `sdk/models` | `commons/models` | DTO building blocks: `Base`, `Metadata`, `Spec`, `Status`, `Extensions`, the `With*` interfaces, metadata views, `State` |
+| `sdk/services/entity` | `EntityService`, `VersionableEntityService` | Create, get, update (PUT), patch (merge), delete, search; versions by name |
+| `sdk/services/lifecycle` | `LifecycleManager` | `Perform(id, action)`: `POST {base}/{id}/{action}` |
+| `sdk/services/files` | — | S3 with credentials and HTTP(S) downloads: list, upload, download, with `FileInfo` as Core's |
+
+More services (relationships, metrics, logs, …) will follow the same pattern.
+
+---
+
+## 🚀 Usage
+
+### Compose a DTO
+
+```go
+type Artifact struct {
+	models.Base                          // id, name, kind, project, key, user
+	models.Metadata   `json:"metadata,omitempty"`
+	models.Spec       `json:"spec,omitempty"`
+	models.Status     `json:"status,omitempty"`
+	models.Extensions `json:"extensions,omitempty"`
+}
+```
+
+Like Core's DTO classes, a composed type keeps only the fields it declares: unknown top-level fields are dropped. Content inside `metadata`, `spec`, `status` and `extensions` is kept.
+
+### Build services on Core's paths
+
+```go
+c, err := core.New(core.Config{
+	Endpoint:    os.Getenv("DHCORE_ENDPOINT"),
+	APIVersion:  "v1",
+	AccessToken: os.Getenv("DHCORE_ACCESS_TOKEN"),
+})
+
+base := core.ContextPath("my-project", "artifacts") // /-/my-project/artifacts
+artifacts := entity.NewVersionable[Artifact](c, base)
+actions := lifecycle.New[Artifact](c, base)
+
+latest, err := artifacts.GetLatestByName(ctx, "my-data")
+page, err := artifacts.SearchLatest(ctx, url.Values{"kind": {"artifact"}}, core.Pageable{Size: 50})
+```
+
+Projects live outside any project context: `entity.New[Project](c, core.Path("projects"))`.
+
+### Update and patch
+
+`Update` sends the whole object (PUT). `Patch` is for state changes: Core validates the body as a whole DTO, so copy `Base`, and merges `metadata` and `status` as a JSON merge patch (arrays are replaced). `spec` is merged only with `force`.
+
+```go
+_, err = artifacts.Patch(ctx, a.ID, Artifact{
+	Base:   a.Base,
+	Status: models.Status{"state": models.StateReady, "files": files},
+}, false)
+```
+
+### Lifecycle actions
+
+```go
+runs := lifecycle.New[Run](c, core.ContextPath("my-project", "runs"))
+r, err := runs.Perform(ctx, runID, "stop")
+```
+
+### Files
+
+```go
+fs, err := files.New(ctx, files.Config{
+	AccessKey: os.Getenv("AWS_ACCESS_KEY_ID"),
+	SecretKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
+	Region:    os.Getenv("AWS_REGION"),
+	Endpoint:  os.Getenv("AWS_ENDPOINT_URL"), // S3-compatible stores, e.g. MinIO
+})
+
+infos, err := fs.Upload(ctx, "./data", "s3://datalake/my-project/artifact/my-data/", &files.Options{
+	Progress: func(p files.Progress) { /* render */ },
+})
+paths, err := fs.Download(ctx, "s3://datalake/my-project/artifact/my-data/", "./out", nil)
+```
+
+Without `Options.Overwrite`, a transfer that would replace existing files fails with a `*files.ExistsError` before writing anything.
+
+### Errors
+
+```go
+if core.IsNotFound(err) { … }
+var e *core.Error
+if errors.As(err, &e) { fmt.Println(e.Status, e.Message, e.ErrorCode) }
+```
+
+---
+
+## ⚠️ Deprecated v0.2 services
+
+`sdk/config`, `sdk/services/crud`, `sdk/services/run` and `sdk/services/transfer` are deprecated and will be removed in v0.4.0. The rest of this section documents them.
+
+### 🔧 Configuration
 
 The SDK uses the same configuration model as the DigitalHub CLI.
 Configuration can be provided via environment variables (recommended for external programs).
@@ -55,7 +139,7 @@ func main() {
 }
 ```
 
-### Required environment variables
+#### Required environment variables
 
 | Variable            | Example                       |
 | ------------------- | ----------------------------- |
@@ -63,7 +147,7 @@ func main() {
 | DHCORE_API_VERSION  | v1                            |
 | DHCORE_ACCESS_TOKEN | eyJhbGciOi...                 |
 
-### Optional S3/MinIO variables (TransferService)
+#### Optional S3/MinIO variables (TransferService)
 
 These are used when you call `transfer.Upload(...)` / `transfer.Download(...)`.
 
@@ -80,7 +164,7 @@ These are used when you call `transfer.Upload(...)` / `transfer.Download(...)`.
 
 ---
 
-## 🚀 Usage Examples
+### 🚀 Usage Examples
 
 > In the examples below, **`endpoint`** is the Core resource endpoint (e.g. `"artifacts"`, `"functions"`, `"runs"`).
 > If you start from CLI-like resource names, you can reuse the same mapping used by the CLI:
@@ -91,7 +175,7 @@ These are used when you call `transfer.Upload(...)` / `transfer.Download(...)`.
 
 ---
 
-### CRUD: list resources (all pages)
+#### CRUD: list resources (all pages)
 
 ```go
 package main
@@ -143,9 +227,9 @@ func main() {
 
 ---
 
-### CRUD: get a resource
+#### CRUD: get a resource
 
-#### Get by ID
+##### Get by ID
 
 ```go
 body, _, err := svc.Get(ctx, crud.GetRequest{
@@ -159,7 +243,7 @@ _ = body
 _ = err
 ```
 
-#### Get latest version by name (CLI-compatible semantics)
+##### Get latest version by name (CLI-compatible semantics)
 
 ```go
 body, _, err := svc.Get(ctx, crud.GetRequest{
@@ -177,7 +261,7 @@ _ = err
 
 ---
 
-### CRUD: create a resource (from file or name)
+#### CRUD: create a resource (from file or name)
 
 ```go
 package main
@@ -224,7 +308,7 @@ func main() {
 
 ---
 
-### CRUD: update a resource (raw JSON body)
+#### CRUD: update a resource (raw JSON body)
 
 ```go
 body := []byte(`{"project":"project-name","kind":"...","spec":{"foo":"bar"}}`)
@@ -244,7 +328,7 @@ if err != nil {
 
 ---
 
-### CRUD: delete a resource (by ID or by name)
+#### CRUD: delete a resource (by ID or by name)
 
 ```go
 // Delete by ID
@@ -276,7 +360,7 @@ if err != nil {
 
 ---
 
-## ▶️ Run / Stop / Resume (RunService)
+### ▶️ Run / Stop / Resume (RunService)
 
 The `run` service replicates the CLI behavior:
 
@@ -354,7 +438,7 @@ The SDK automatically generates the correct run kind:
 
 ---
 
-## 📜 Logs (CLI-compatible semantics)
+### 📜 Logs (CLI-compatible semantics)
 
 Logs are retrieved via the same `/logs` API used by the CLI, and the default container name is inferred from `spec.task` if you don’t provide one.
 
@@ -445,7 +529,7 @@ func main() {
 
 ---
 
-## 📈 Metrics (CLI-compatible semantics)
+### 📈 Metrics (CLI-compatible semantics)
 
 Metrics are read from the selected container log entry (`status.metrics`) exactly like the CLI.
 
@@ -491,7 +575,7 @@ func main() {
 
 ---
 
-## ⬆️⬇️ Upload / Download (S3 / MinIO)
+### ⬆️⬇️ Upload / Download (S3 / MinIO)
 
 The transfer service uses:
 
@@ -561,15 +645,23 @@ func main() {
 
 ---
 
-## 🧪 Running integration tests
+## 🧪 Running tests
 
 ```bash
-export DHCORE_ENDPOINT=...
-export DHCORE_API_VERSION=v1
-export DHCORE_ACCESS_TOKEN=...
-
 go test ./...
 ```
+
+The `files` service has integration tests against an S3-compatible store, e.g. MinIO:
+
+```bash
+docker run -d -p 9000:9000 quay.io/minio/minio server /data
+DH_TEST_S3_ENDPOINT=http://localhost:9000 DH_TEST_S3_ACCESS_KEY=minioadmin DH_TEST_S3_SECRET_KEY=minioadmin \
+  go test -tags integration ./sdk/services/files/
+```
+
+Set `DH_TEST_S3_LARGE=1` to also test multipart uploads (a 105 MB sparse file).
+
+The deprecated v0.2 services have integration tests against a running Core, enabled by `DHCORE_ENDPOINT`, `DHCORE_API_VERSION` and `DHCORE_ACCESS_TOKEN`.
 
 ---
 
@@ -577,12 +669,16 @@ go test ./...
 
 ```
 sdk/
-  config/
+  core/            HTTP client, errors, paging, paths
+  models/          DTO building blocks
   services/
-    crud/
-    run/
-    transfer/
-  utils/
+    entity/        EntityService, VersionableEntityService
+    lifecycle/     LifecycleManager
+    files/         S3 with credentials, HTTP(S) downloads
+    crud/          deprecated
+    run/           deprecated
+    transfer/      deprecated
+  config/          deprecated
 ```
 
 The SDK is fully self-contained under `/sdk` and can be imported independently of the CLI.
