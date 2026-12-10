@@ -6,5 +6,5 @@
 //
 // Deprecated: use services/files for the store transfers; updating the entity (lifecycle action,
 // status patch) belongs to the client, with services/lifecycle and services/entity. The package
-// will be removed in v0.4.0.
+// will be removed.
 package transfer

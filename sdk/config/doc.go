@@ -5,5 +5,5 @@
 // Package config holds the configuration and HTTP plumbing of the v0.2 services.
 //
 // Deprecated: use core.Config and core.Client for Core, and files.Config for the stores. The
-// package will be removed in v0.4.0.
+// package will be removed.
 package config
