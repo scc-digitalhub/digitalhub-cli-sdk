@@ -27,6 +27,7 @@ go get github.com/scc-digitalhub/digitalhub-cli-sdk
 | `sdk/services/resourcemetrics` | `ResourceMetricsService` | Resources used by the instance, a project or a run |
 | `sdk/services/extensions` | `ExtensionManager` | The extensions of an entity: list, store, create; by id with `entity.Service` on `/-/{project}/extensions` |
 | `sdk/services/secrets` | `SecretService` (data) | The values of a project's secrets, by name: `GET`/`PUT {base}/data`; the secret objects with `entity.Service` on `/-/{project}/secrets` |
+| `sdk/services/schemas` | `SchemaService` | The JSON Schemas of an entity's kinds: list one page (optionally by parent, `of`), get by kind |
 
 More services (relationships, …) will follow the same pattern.
 
@@ -136,6 +137,20 @@ s, err := entity.New[Secret](c, base).Create(ctx, Secret{
 })
 err = secrets.New(c, base).Store(ctx, map[string]string{"token": "s3cr3t"})
 values, err := secrets.New(c, base).Read(ctx, "token") // map[token:s3cr3t]
+```
+
+### Schemas
+
+The schemas of the kinds Core knows, per entity (`function`, `run`, `metadata`, …). `Schema` is the kind's JSON Schema and `UISchema` the console's form layout, both as Core sends them. `List` returns one page: the caller walks the pages.
+
+```go
+svc := schemas.New(c, core.Path("schemas")) // or core.ContextPath("my-project", "schemas")
+
+page, err := svc.List(ctx, "run", "FUNCTION:python", core.Pageable{}) // run kinds of python functions
+for _, s := range page.Content {
+	fmt.Println(s.Kind, s.Of) // python+job:run [TASK:python+job FUNCTION:python]
+}
+s, err := svc.Get(ctx, "function", "python")
 ```
 
 ### Errors
