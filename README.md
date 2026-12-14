@@ -26,6 +26,7 @@ go get github.com/scc-digitalhub/digitalhub-cli-sdk
 | `sdk/services/logs` | `LogService` | The logs of an entity (runs): `GET {base}/{id}/logs`, content decoded |
 | `sdk/services/resourcemetrics` | `ResourceMetricsService` | Resources used by the instance, a project or a run |
 | `sdk/services/extensions` | `ExtensionManager` | The extensions of an entity: list, store, create; by id with `entity.Service` on `/-/{project}/extensions` |
+| `sdk/services/secrets` | `SecretService` (data) | The values of a project's secrets, by name: `GET`/`PUT {base}/data`; the secret objects with `entity.Service` on `/-/{project}/secrets` |
 
 More services (relationships, …) will follow the same pattern.
 
@@ -114,6 +115,27 @@ all, err := resourcemetrics.New(c, "").Get(ctx, "") // the whole instance
 exts := extensions.New(c, core.ContextPath("my-project", "artifacts"))
 ext, err := exts.Create(ctx, artifactID, extensions.Extension{Base: models.Base{Name: "notes", Kind: "note"}})
 byID := entity.New[extensions.Extension](c, core.ContextPath("my-project", "extensions"))
+```
+
+### Secrets
+
+A secret is an entity, its value is kept apart (by the provider, Kubernetes): create the object, then store the value. Core needs the secret to exist before storing; a read skips names without a secret.
+
+```go
+type Secret struct {
+	models.Base
+	models.Metadata `json:"metadata,omitempty"`
+	models.Spec     `json:"spec,omitempty"`
+	models.Status   `json:"status,omitempty"`
+}
+
+base := core.ContextPath("my-project", "secrets")
+s, err := entity.New[Secret](c, base).Create(ctx, Secret{
+	Base: models.Base{Name: "token", Kind: "secret", Project: "my-project"},
+	Spec: models.Spec{"path": "secret://token", "provider": "kubernetes"},
+})
+err = secrets.New(c, base).Store(ctx, map[string]string{"token": "s3cr3t"})
+values, err := secrets.New(c, base).Read(ctx, "token") // map[token:s3cr3t]
 ```
 
 ### Errors
@@ -695,6 +717,7 @@ sdk/
     logs/          logs of runs
     resourcemetrics/ resources used
     extensions/    extensions of entities
+    secrets/       values of secrets
     crud/          deprecated
     run/           deprecated
     transfer/      deprecated
